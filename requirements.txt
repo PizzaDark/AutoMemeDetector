@@ -10,10 +10,10 @@ pyautogui
 vosk==0.3.45
 cffi==1.16.0
 
-rapidocr_onnxruntime==1.3.16
+rapidocr_onnxruntime==1.3.25
 onnxruntime==1.17.1
 
-numpy==1.24.3
+numpy==1.26.4
 Pillow==10.3.0
 
 pyaudiowpatch==0.2.12.8

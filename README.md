@@ -64,7 +64,7 @@
 
 2. **安装依赖**
    ```bash
-   # 推荐python3.10
+   # 推荐python3.12（python3.10 也可）
    python -m venv .venv
    .venv\Scripts\activate #Windows
    source .venv/bin/activate #macOS/Linux
