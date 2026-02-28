@@ -6,6 +6,7 @@ import threading
 import queue
 import winreg
 import numpy as np
+from config_manager import ConfigManager
 
 # 第三方库
 import keyboard
@@ -25,7 +26,7 @@ from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QH
                              QCheckBox, QComboBox, QSlider, QDialog, QTableWidget, 
                              QTableWidgetItem, QHeaderView, QFileDialog, QGroupBox, QStyleFactory, 
                              QMessageBox, QAbstractItemView)
-from PyQt5.QtCore import Qt, QThread, pyqtSignal, QTimer
+from PyQt5.QtCore import Qt, QThread, pyqtSignal, QTimer, QSharedMemory
 from PyQt5.QtGui import QIcon, QFont, QColor, QPainter, QPen
 
 # ================= 路径与资源工具 =================
@@ -48,69 +49,17 @@ APP_TITLE = "自动玩梗器"
 AUTHOR_LINK = "https://space.bilibili.com/6297797"
 ICON_PATH = get_resource_path("meme_detector.ico")
 VOSK_MODEL_PATH = get_resource_path("models/vosk-model-small-cn-0.22")
+APP_USER_MODEL_ID = "PizzaDark.AutoMemeDetector"
 
-# 默认规则示例
-DEFAULT_RULES = [
-    {"keyword": "鸡", "audio": "sounds/你干嘛.mp3"},
-    {"keyword": "龙", "audio": "sounds/龙，可是帝王之征啊.mp3"},
-    {"keyword": "恭喜", "audio": "sounds/恭喜爹可以称帝了.mp3"},
-]
 
-# ================= 工具类：配置管理 =================
-
-class ConfigManager:
-    def __init__(self):
-        # 创建专用数据文件夹，避免与同目录其他软件冲突
-        self.data_dir = os.path.join(get_app_dir(), "AutoMeme_Config")
-        if not os.path.exists(self.data_dir):
-            try:
-                os.makedirs(self.data_dir)
-            except:
-                pass
-        
-        self.config_file = os.path.join(self.data_dir, "config.json")
-        self.rules_file = os.path.join(self.data_dir, "rules.json")
-        self.settings = self.load_settings()
-        self.rules = self.load_rules()
-
-    def load_settings(self):
-        default = {
-            "volume": 70,
-            "input_device": None,
-            "output_device": None,  # 扬声器设备
-            "hotkey": "alt+m",
-            "stop_hotkey": "alt+p", # 停止播放快捷键
-            "screen_ocr_enabled": False, # 默认关闭，节省资源
-            "microphone_detection_enabled": True, # 麦克风检测，默认开启
-            "speaker_detection_enabled": False, # 扬声器检测，默认关闭
-            "use_gpu": False,
-            "auto_start": False
-        }
-        if os.path.exists(self.config_file):
-            try:
-                with open(self.config_file, 'r', encoding='utf-8') as f:
-                    return {**default, **json.load(f)}
-            except:
-                pass
-        return default
-
-    def save_settings(self):
-        with open(self.config_file, 'w', encoding='utf-8') as f:
-            json.dump(self.settings, f, indent=4)
-
-    def load_rules(self):
-        if os.path.exists(self.rules_file):
-            try:
-                with open(self.rules_file, 'r', encoding='utf-8') as f:
-                    return json.load(f)
-            except:
-                pass
-        return DEFAULT_RULES
-
-    def save_rules(self, rules):
-        self.rules = rules
-        with open(self.rules_file, 'w', encoding='utf-8') as f:
-            json.dump(rules, f, indent=4)
+def set_windows_app_user_model_id():
+    """设置 Windows 任务栏应用标识，避免显示 python 默认图标"""
+    if os.name != "nt":
+        return
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
+    except Exception:
+        pass
 
 # ================= 核心线程：检测逻辑 =================
 
@@ -753,6 +702,8 @@ class MainWindow(QMainWindow):
         self.bind_hotkeys()
         # 开机自启状态同步
         self.check_autostart_ui()
+        # 启动时提示当前实际配置目录，便于排查权限/路径问题
+        self.update_log(f"配置目录: {self.cm.data_dir}")
 
     def init_ui(self):
         self.setWindowTitle(APP_TITLE)
@@ -873,7 +824,9 @@ class MainWindow(QMainWindow):
         
         btn_folder = QPushButton("打开配置文件夹")
         btn_folder.setStyleSheet("padding: 8px;")
-        btn_folder.setToolTip("打开存放 config.json 和 rules.json 的目录")
+        btn_folder.setToolTip(
+            f"打开存放 config.json 和 rules.json 的目录\n当前路径: {self.cm.data_dir}"
+        )
         btn_folder.clicked.connect(self.open_rules_folder)
         btn_layout.addWidget(btn_folder)
         
@@ -1247,18 +1200,30 @@ if __name__ == "__main__":
     # 1. 开启高DPI自适应 (必须在 QApplication 创建前设置)
     QApplication.setAttribute(Qt.AA_EnableHighDpiScaling)
     QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps)
+    set_windows_app_user_model_id()
     
     # 2. 若需手动调整缩放比例 (例如感觉界面太小，想强制放大 1.25 倍)
     # 请取消下一行的注释，并修改数值 (1.0 = 100%, 1.5 = 150%)
     # os.environ["QT_SCALE_FACTOR"] = "0.75"
 
-    # 简单的单实例锁（端口检测法太麻烦，这里仅做简易入口）
+    # 单实例锁：已存在实例时提示并退出
     app = QApplication(sys.argv)
     app.setStyle(QStyleFactory.create("Fusion"))
+    if os.path.exists(ICON_PATH):
+        app.setWindowIcon(QIcon(ICON_PATH))
 
-    # 确保图标加载，否则使用系统默认
-    if not os.path.exists(ICON_PATH):
-        pass 
+    single_instance_lock = QSharedMemory("AutoMemeDetector_SingleInstance_v1")
+    if not single_instance_lock.create(1):
+        msg = QMessageBox()
+        msg.setIcon(QMessageBox.Information)
+        msg.setWindowTitle(APP_TITLE)
+        msg.setText("程序已在运行中，请勿重复启动。")
+        msg.setStandardButtons(QMessageBox.Ok)
+        if os.path.exists(ICON_PATH):
+            msg.setWindowIcon(QIcon(ICON_PATH))
+        msg.exec_()
+        sys.exit(0)
+    app.single_instance_lock = single_instance_lock
 
     win = MainWindow()
     win.show()

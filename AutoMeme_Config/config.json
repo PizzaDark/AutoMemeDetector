@@ -4,7 +4,7 @@
     "output_device": null,
     "hotkey": "alt+m",
     "stop_hotkey": "alt+p",
-    "screen_ocr_enabled": true,
+    "screen_ocr_enabled": false,
     "microphone_detection_enabled": true,
     "speaker_detection_enabled": true,
     "use_gpu": true,
